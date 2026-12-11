@@ -2,5 +2,5 @@ fastapi
 uvicorn
 httpx
 pydantic
+pydantic-settings>=2.2,<3.0
 python-dotenv
-ollama

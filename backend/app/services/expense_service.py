@@ -183,8 +183,13 @@ def create_expense(
     db: Session,
     payload: ExpenseCreate,
     *,
-    admin_id: int,
+    admin_id: int | None,
+    telegram_user_id: int | None = None,
 ) -> Expense:
+    if (admin_id is None) == (telegram_user_id is None):
+        raise InvalidResourceData(
+            "Exactly one Admin or Telegram user source is required"
+        )
     if db.get(ExpenseCategory, payload.category_id) is None:
         raise ResourceNotFound("Expense category not found")
 
@@ -194,7 +199,7 @@ def create_expense(
     expense = Expense(
         **values,
         admin_id=admin_id,
-        telegram_user_id=None,
+        telegram_user_id=telegram_user_id,
     )
     db.add(expense)
     try:

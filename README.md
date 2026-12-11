@@ -456,6 +456,112 @@ menyimpan nama file; unduhan hanya tersedia melalui endpoint terautentikasi.
 Jika PDF hilang atau path metadata tidak aman, endpoint download menolak akses
 dengan `404`. File baru dibersihkan jika penyimpanan metadata gagal.
 
+### Telegram AI Bot
+
+Bot berjalan sebagai proses polling terpisah; mengimpor atau menjalankan FastAPI
+tidak memulai polling. Alurnya: Telegram Bot API → handler backend → local AI
+intent service → validasi/Pydantic backend → service layer yang sudah ada →
+MySQL. AI hanya menerima teks permintaan yang sudah disanitasi; AI service tidak
+terhubung ke database dan tidak dapat menjalankan SQL.
+
+#### Konfigurasi dan menjalankan lokal
+
+1. Instal dependency masing-masing proses:
+
+   ```powershell
+   python -m pip install -r backend/requirements.txt
+   python -m pip install -r ai_service/requirements.txt
+   ```
+2. Jalankan Ollama lokal (`ollama serve`) dan pastikan model yang dipilih sudah
+   tersedia secara lokal (`ollama pull <model-tag>`).
+3. Atur variabel berikut secara lokal di `.env`—jangan mengirim atau commit
+   token Telegram:
+   - `TELEGRAM_BOT_TOKEN`: token dari BotFather.
+   - `OLLAMA_BASE_URL`: alamat loopback Ollama, default
+     `http://127.0.0.1:11434`.
+   - `OLLAMA_MODEL`: tag model yang sudah tersedia di Ollama. Tidak ada model
+     yang ditetapkan di kode.
+   - `OLLAMA_TIMEOUT_SECONDS`: batas waktu permintaan ke Ollama.
+   - `AI_SERVICE_URL`: alamat loopback AI service, default
+     `http://127.0.0.1:8001`.
+   - `AI_SERVICE_TIMEOUT_SECONDS`: batas waktu handler menunggu AI service.
+   - `TELEGRAM_CONFIRMATION_TTL_SECONDS`: masa berlaku konfirmasi, default 180
+     detik.
+   - `TELEGRAM_MAX_MESSAGE_LENGTH`: batas pesan, default 4000 karakter.
+   - `TELEGRAM_POLL_TIMEOUT_SECONDS`: long-poll timeout, default 25 detik.
+   - `TELEGRAM_UPDATE_STATE_FILE`: cursor polling lokal, default
+     `storage/telegram-bot/offset.txt`.
+
+   Contoh nama variabel dan nilai contoh tersedia di [.env.example](./.env.example).
+   AI service dan backend menolak URL AI non-loopback; Ollama tidak diarahkan ke
+   layanan cloud.
+4. Di terminal pertama, jalankan AI service dari folder `ai_service`:
+
+   ```powershell
+   python -m uvicorn app.main:app --host 127.0.0.1 --port 8001
+   ```
+5. Di terminal kedua, jalankan bot dari folder `backend`:
+
+   ```powershell
+   python -m app.telegram_bot
+   ```
+
+Hanya jalankan satu proses polling untuk satu bot token. Update ID disimpan
+sebagai offset lokal dan dideduplikasi selama proses berjalan. Konfirmasi
+pending disimpan di memori, terikat pada Telegram user ID, berlaku sesuai TTL,
+dan hanya dapat digunakan sekali; restart bot membatalkan konfirmasi pending.
+
+#### Otorisasi, percakapan, dan intent
+
+Bot hanya menerima pesan pribadi dari Telegram user ID yang memiliki baris
+`telegram_users` aktif. Username tidak dipakai sebagai identitas dan bot tidak
+menyediakan registrasi publik. `chat_logs.telegram_user_id` menyimpan primary
+key internal TelegramUser; pesan yang cocok dengan pola credential/token
+disanitasi sebelum dikirim ke AI atau dicatat.
+
+Tabel aktual tidak memiliki `admin_id` pada `telegram_users`, sehingga allowlist
+aktif tersebut adalah batas otorisasi yang tersedia; tabel juga tidak memiliki
+kolom execution-status. Status seperti menunggu konfirmasi, batal, dan hasil
+operasi dicatat di `ai_response`. Akun Telegram harus sudah disediakan melalui
+proses administrasi tepercaya yang ada; bot tidak membuat atau mengaktifkan
+akun.
+
+Intent operasional yang didukung:
+
+- Customer: `create_customer`, `search_customer`, `get_customer`.
+- Service: `list_services`, `search_service`.
+- Order: `create_order`, `search_order`, `get_order`, `update_order_status`.
+- Payment: `create_payment`, `get_payment_history`, `get_order_balance`.
+- Expense: `create_expense`, `get_expenses`.
+- Promotion: `list_promotions`, `validate_promotion`.
+- Receipt: `generate_receipt`, `get_receipt` (PDF dikirim melalui Telegram).
+- Laporan: `get_income_summary`, `get_expense_summary`, dan
+  `get_profit_summary` dikenali tetapi menjawab belum didukung karena service
+  laporan backend belum tersedia.
+
+`create_customer`, `create_order`, `update_order_status`, `create_payment`,
+`create_expense`, dan `generate_receipt` selalu membuat preview dan menunggu
+jawaban Ya/Tidak—nilai `requires_confirmation` dari AI tidak dapat menonaktifkan
+aturan ini. Konfirmasi dari Telegram user lain, tanpa pending action, atau
+setelah TTL tidak menjalankan operasi. Sebelum eksekusi, backend mengulang
+validasi melalui service terkait; bila preview berubah, bot meminta konfirmasi
+baru. Pembuatan order dan expense mencatat sumber melalui `telegram_user_id`
+sesuai constraint database. Validasi promosi hanya memberi preview dan tidak
+menerapkan diskon atau membuat redemption.
+
+#### Automated tests
+
+Tes menggunakan SQLite sementara serta mock HTTPX untuk Telegram dan Ollama;
+tidak membutuhkan koneksi ke Telegram atau Ollama:
+
+```powershell
+Set-Location backend
+python -m unittest discover -s tests -v
+
+Set-Location ..\ai_service
+python -m unittest discover -s tests -v
+```
+
 ### Uji melalui Swagger
 
 1. Jalankan backend dan buka `http://127.0.0.1:8000/docs`.

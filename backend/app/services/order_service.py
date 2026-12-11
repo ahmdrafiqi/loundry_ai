@@ -83,8 +83,13 @@ def create_order(
     db: Session,
     payload: AdminOrderCreate,
     *,
-    admin_id: int,
+    admin_id: int | None,
+    telegram_user_id: int | None = None,
 ) -> Order:
+    if (admin_id is None) == (telegram_user_id is None):
+        raise InvalidResourceData(
+            "Exactly one Admin or Telegram user source is required"
+        )
     if db.get(Customer, payload.customer_id) is None:
         raise ResourceNotFound("Customer not found")
 
@@ -138,7 +143,7 @@ def create_order(
         order_code=payload.order_code,
         customer_id=payload.customer_id,
         admin_id=admin_id,
-        telegram_user_id=None,
+        telegram_user_id=telegram_user_id,
         estimated_completion=payload.estimated_completion,
         subtotal=order_subtotal,
         discount_amount=Decimal("0.00"),
