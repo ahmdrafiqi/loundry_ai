@@ -31,6 +31,15 @@ customer_id, service_name, service_id, items, order_id, order_code, status,
 amount, payment_method, category_name, category_id, promotion_id, promo_code,
 receipt_id, receipt_number, and query as appropriate."""
 
+_SYSTEM_PROMPT += """
+For create_order, items must be a JSON array of objects. For each item, put the
+service name in service_name (or a known service_id), quantity as a number
+without its unit, and description only for an optional note. Never put the
+service name or unit in description. Keep a multi-word service name together
+as one item; do not split its words into multiple items. Do not set order status
+unless the user asks to change it. If the service or quantity is not stated,
+leave that field null rather than guessing."""
+
 
 class OllamaIntentClient:
     def __init__(

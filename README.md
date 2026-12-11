@@ -463,6 +463,9 @@ tidak memulai polling. Alurnya: Telegram Bot API → handler backend → local A
 intent service → validasi/Pydantic backend → service layer yang sudah ada →
 MySQL. AI hanya menerima teks permintaan yang sudah disanitasi; AI service tidak
 terhubung ke database dan tidak dapat menjalankan SQL.
+Respons intent divalidasi dengan skema entitas backend; untuk `create_order`,
+`entities.items` harus berupa daftar objek dengan `service_name` atau
+`service_id` dan kuantitas numerik.
 
 #### Konfigurasi dan menjalankan lokal
 
