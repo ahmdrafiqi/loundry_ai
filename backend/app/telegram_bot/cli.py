@@ -81,6 +81,8 @@ async def run_polling() -> None:
                     await handler.handle_update(update_payload)
                 except TelegramApiError:
                     logger.error("Telegram reply delivery failed")
+                except Exception:
+                    logger.exception("Telegram update failed unexpectedly")
                 offset = update.update_id + 1
                 try:
                     offset_store.save(offset)
@@ -93,6 +95,8 @@ async def run_polling() -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    # httpx logs full request URLs at INFO, which would expose the bot token.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         asyncio.run(run_polling())
     except KeyboardInterrupt:

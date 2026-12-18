@@ -92,7 +92,8 @@ TABLE_DDL = (
     CREATE TABLE payments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE RESTRICT,
-        amount NUMERIC(12, 2) NOT NULL
+        amount NUMERIC(12, 2) NOT NULL,
+        payment_status VARCHAR(20) NOT NULL DEFAULT 'BERHASIL'
     )
     """,
     """

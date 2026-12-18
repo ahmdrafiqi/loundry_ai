@@ -5,7 +5,14 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import Customer, Order, OrderDetail, PromoRedemption, Service
+from app.models import (
+    Customer,
+    Order,
+    OrderDetail,
+    Payment,
+    PromoRedemption,
+    Service,
+)
 from app.schemas.order import AdminOrderCreate, OrderStatus
 from app.services.errors import (
     InvalidResourceData,
@@ -16,6 +23,14 @@ from app.services.errors import (
 
 _CENT = Decimal("0.01")
 _MAX_ORDER_AMOUNT = Decimal("9999999999.99")
+FINAL_ORDER_STATUSES = frozenset({"Selesai", "Dibatalkan"})
+_ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
+    "Menunggu": frozenset({"Diproses", "Siap Diambil", "Selesai", "Dibatalkan"}),
+    "Diproses": frozenset({"Menunggu", "Siap Diambil", "Selesai", "Dibatalkan"}),
+    "Siap Diambil": frozenset({"Diproses", "Selesai", "Dibatalkan"}),
+    "Selesai": frozenset(),
+    "Dibatalkan": frozenset(),
+}
 
 
 def list_orders(
@@ -168,14 +183,80 @@ def create_order(
     return created_order
 
 
+def find_orders_by_code(db: Session, order_code: str) -> list[Order]:
+    return db.scalars(
+        select(Order).where(
+            func.lower(Order.order_code) == order_code.strip().lower()
+        )
+    ).all()
+
+
+def list_customer_orders(
+    db: Session,
+    customer_id: int,
+    *,
+    active_only: bool,
+    limit: int,
+) -> list[Order]:
+    statement = select(Order).where(Order.customer_id == customer_id)
+    if active_only:
+        statement = statement.where(Order.status.not_in(FINAL_ORDER_STATUSES))
+    return db.scalars(
+        statement.order_by(Order.order_date.desc(), Order.id.desc()).limit(limit)
+    ).all()
+
+
+def check_status_transition(
+    order: Order,
+    new_status: OrderStatus,
+    total_paid: Decimal,
+) -> None:
+    """Raise ResourceConflict when the status change breaks a business rule."""
+    if order.status == new_status:
+        raise ResourceConflict(f"Pesanan sudah berstatus {new_status}.")
+    if new_status not in _ALLOWED_TRANSITIONS[order.status]:
+        raise ResourceConflict(
+            f"Status pesanan tidak dapat diubah dari {order.status} "
+            f"menjadi {new_status}."
+        )
+    if new_status == "Selesai" and total_paid < order.total_amount:
+        raise ResourceConflict(
+            "Pesanan belum lunas. Catat pelunasan sebelum menyelesaikan pesanan."
+        )
+    if new_status == "Dibatalkan" and total_paid > 0:
+        raise ResourceConflict(
+            "Pesanan sudah memiliki pembayaran. Batalkan pembayarannya dulu "
+            "sebelum membatalkan pesanan."
+        )
+
+
 def update_order_status(
     db: Session,
     order_id: int,
     new_status: OrderStatus,
 ) -> Order | None:
-    order = db.get(Order, order_id)
+    order = db.scalar(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     if order is None:
         return None
+
+    successful_payments = db.scalars(
+        select(Payment.amount)
+        .where(
+            Payment.order_id == order_id,
+            Payment.payment_status == "BERHASIL",
+        )
+        .with_for_update()
+    ).all()
+    check_status_transition(
+        order,
+        new_status,
+        sum(successful_payments, Decimal("0.00")),
+    )
 
     order.status = new_status
     try:

@@ -1,3 +1,4 @@
+import logging
 import os
 import secrets
 from datetime import datetime
@@ -23,6 +24,9 @@ from app.services.payment_service import calculate_payment_balance
 from app.services.receipt_pdf import generate_receipt_pdf
 
 
+logger = logging.getLogger(__name__)
+
+
 class ReceiptStorageError(Exception):
     """Raised when receipt PDF storage or cleanup fails."""
 
@@ -45,7 +49,7 @@ def _order_receipt_query():
 def _write_receipt_file(
     pdf_bytes: bytes,
     *,
-    receipt_number: str,
+    file_stem: str,
     storage_dir: Path,
 ) -> Path:
     try:
@@ -53,7 +57,7 @@ def _write_receipt_file(
     except OSError as exc:
         raise ReceiptStorageError("Receipt storage directory is unavailable") from exc
 
-    receipt_path = storage_dir / f"{receipt_number}.pdf"
+    receipt_path = storage_dir / f"{file_stem}.pdf"
     created = False
     complete = False
     try:
@@ -82,17 +86,34 @@ def _remove_receipt_file(receipt_path: Path) -> None:
         ) from exc
 
 
-def create_order_receipt(db: Session, order_id: int) -> Receipt:
+def get_order_receipt(db: Session, order_id: int) -> Receipt | None:
+    return db.scalar(
+        select(Receipt)
+        .where(Receipt.order_id == order_id)
+        .options(joinedload(Receipt.order).joinedload(Order.customer))
+    )
+
+
+def create_order_receipt(
+    db: Session,
+    order_id: int,
+    *,
+    replace_existing: bool = False,
+) -> Receipt:
+    """Create a receipt, or refresh its PDF when replace_existing is set.
+
+    A refreshed receipt keeps its number and points to a newly written PDF.
+    """
     locked_order_id = db.scalar(
         select(Order.id).where(Order.id == order_id).with_for_update()
     )
     if locked_order_id is None:
         raise ResourceNotFound("Order not found")
 
-    existing_receipt_id = db.scalar(
-        select(Receipt.id).where(Receipt.order_id == order_id).limit(1)
+    existing_receipt = db.scalar(
+        select(Receipt).where(Receipt.order_id == order_id)
     )
-    if existing_receipt_id is not None:
+    if existing_receipt is not None and not replace_existing:
         raise ResourceConflict("This order already has a receipt")
 
     order = db.scalar(
@@ -107,7 +128,9 @@ def create_order_receipt(db: Session, order_id: int) -> Receipt:
     )
     generated_at = datetime.now().replace(microsecond=0)
     receipt_number = (
-        f"RCP-{generated_at:%Y%m%d}-{secrets.token_hex(8).upper()}"
+        existing_receipt.receipt_number
+        if existing_receipt is not None
+        else f"RCP-{generated_at:%Y%m%d}-{secrets.token_hex(8).upper()}"
     )
     pdf_bytes = generate_receipt_pdf(
         receipt_number=receipt_number,
@@ -118,16 +141,27 @@ def create_order_receipt(db: Session, order_id: int) -> Receipt:
     )
     receipt_path = _write_receipt_file(
         pdf_bytes,
-        receipt_number=receipt_number,
+        file_stem=(
+            f"{receipt_number}-{secrets.token_hex(4).upper()}"
+            if existing_receipt is not None
+            else receipt_number
+        ),
         storage_dir=settings.receipt_storage_dir,
     )
 
-    receipt = Receipt(
-        order_id=order_id,
-        receipt_number=receipt_number,
-        pdf_path=receipt_path.name,
-        generated_at=generated_at,
-    )
+    replaced_file_name: str | None = None
+    if existing_receipt is not None:
+        receipt = existing_receipt
+        replaced_file_name = receipt.pdf_path
+        receipt.pdf_path = receipt_path.name
+        receipt.generated_at = generated_at
+    else:
+        receipt = Receipt(
+            order_id=order_id,
+            receipt_number=receipt_number,
+            pdf_path=receipt_path.name,
+            generated_at=generated_at,
+        )
     committed = False
     try:
         db.add(receipt)
@@ -146,6 +180,14 @@ def create_order_receipt(db: Session, order_id: int) -> Receipt:
             if db.in_transaction():
                 db.rollback()
             _remove_receipt_file(receipt_path)
+
+    if replaced_file_name and Path(replaced_file_name).name == replaced_file_name:
+        try:
+            _remove_receipt_file(
+                settings.receipt_storage_dir / replaced_file_name
+            )
+        except ReceiptStorageError:
+            logger.warning("An outdated receipt PDF could not be removed")
 
     db.refresh(receipt)
     created_receipt = get_receipt(db, receipt.id)

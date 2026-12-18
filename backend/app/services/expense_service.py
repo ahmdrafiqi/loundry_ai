@@ -53,6 +53,18 @@ def get_expense_category(
     return db.get(ExpenseCategory, category_id)
 
 
+def find_expense_category_by_name(
+    db: Session,
+    category_name: str,
+) -> ExpenseCategory | None:
+    return db.scalar(
+        select(ExpenseCategory).where(
+            func.lower(ExpenseCategory.category_name)
+            == category_name.strip().lower()
+        )
+    )
+
+
 def create_expense_category(
     db: Session,
     payload: ExpenseCategoryCreate,
@@ -175,6 +187,14 @@ def get_expense(db: Session, expense_id: int) -> Expense | None:
     return db.scalar(
         select(Expense)
         .where(Expense.id == expense_id)
+        .options(joinedload(Expense.category))
+    )
+
+
+def find_expense_by_code(db: Session, expense_code: str) -> Expense | None:
+    return db.scalar(
+        select(Expense)
+        .where(func.lower(Expense.expense_code) == expense_code.strip().lower())
         .options(joinedload(Expense.category))
     )
 

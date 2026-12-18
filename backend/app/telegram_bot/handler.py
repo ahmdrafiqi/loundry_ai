@@ -1,11 +1,15 @@
+import logging
 from collections.abc import Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
-from app.telegram_bot.assistant import TelegramAssistant
+from app.telegram_bot.assistant import AssistantReply, TelegramAssistant
 from app.telegram_bot.state import UpdateDeduplicator
 from app.telegram_bot.telegram_api import TelegramBotClient
+
+
+logger = logging.getLogger("laundry.telegram_bot")
 
 
 class TelegramPayload(BaseModel):
@@ -57,13 +61,21 @@ class TelegramUpdateHandler:
             return True
 
         message = update.message
-        with self.session_factory() as db:
-            reply = await self.assistant.handle_message(
-                db,
-                telegram_id=message.from_user.id,
-                update_id=update.update_id,
-                text=message.text,
-                chat_type=message.chat.type,
+        try:
+            with self.session_factory() as db:
+                reply = await self.assistant.handle_message(
+                    db,
+                    telegram_id=message.from_user.id,
+                    update_id=update.update_id,
+                    text=message.text,
+                    chat_type=message.chat.type,
+                )
+        except Exception:
+            # One failing message must not stop the bot for everyone else.
+            logger.exception("Telegram update could not be processed")
+            reply = AssistantReply(
+                "Terjadi gangguan sistem. Periksa data terakhir sebelum "
+                "mengulang permintaan."
             )
 
         if reply.document_path is not None:

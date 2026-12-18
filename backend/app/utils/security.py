@@ -3,7 +3,7 @@ from typing import Any
 
 import jwt
 from pwdlib import PasswordHash
-from pwdlib.exceptions import HashVerificationError, UnknownHashError
+from pwdlib.exceptions import PwdlibError
 
 from app.config.settings import settings
 
@@ -18,7 +18,7 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, password_hash: str) -> bool:
     try:
         return password_hasher.verify(password, password_hash)
-    except (HashVerificationError, UnknownHashError):
+    except PwdlibError:
         return False
 
 

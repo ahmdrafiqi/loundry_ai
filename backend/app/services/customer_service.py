@@ -38,6 +38,14 @@ def get_customer(db: Session, customer_id: int) -> Customer | None:
     return db.get(Customer, customer_id)
 
 
+def find_customers_by_name(db: Session, name: str) -> list[Customer]:
+    return db.scalars(
+        select(Customer)
+        .where(func.lower(Customer.name) == name.strip().lower())
+        .order_by(Customer.id)
+    ).all()
+
+
 def create_customer(db: Session, payload: CustomerCreate) -> Customer:
     customer = Customer(**payload.model_dump())
     db.add(customer)

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard Laundry</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="login-view" class="login" hidden>
+    <form id="login-form" class="card">
+      <h1>Dashboard Laundry</h1>
+      <p class="muted">Masuk sebagai Admin untuk melihat ringkasan bisnis.</p>
+      <label>Email
+        <input type="email" name="email" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button type="submit">Masuk</button>
+    </form>
+  </main>
+
+  <div id="dashboard-view" hidden>
+    <header>
+      <h1>Dashboard Laundry</h1>
+      <div class="account">
+        <span id="admin-name" class="muted"></span>
+        <button id="logout" type="button" class="quiet">Keluar</button>
+      </div>
+    </header>
+    <main>
+      <form id="filters" class="filters">
+        <label>Periode
+          <select name="preset">
+            <option value="today">Hari ini</option>
+            <option value="last7">7 hari terakhir</option>
+            <option value="month" selected>Bulan ini</option>
+            <option value="lastMonth">Bulan lalu</option>
+            <option value="year">Tahun ini</option>
+            <option value="custom">Pilih tanggal</option>
+          </select>
+        </label>
+        <label>Dari <input type="date" name="from" required></label>
+        <label>Sampai <input type="date" name="to" required></label>
+        <button type="submit">Tampilkan</button>
+      </form>
+      <p id="status" class="error" role="alert" hidden></p>
+
+      <div id="content" aria-live="polite">
+        <section id="tiles" class="tiles" aria-label="Ringkasan"></section>
+
+        <section class="card">
+          <h2 id="trend-title">Pemasukan dan pengeluaran</h2>
+          <div class="legend">
+            <span><i class="key income"></i>Pemasukan</span>
+            <span><i class="key expense"></i>Pengeluaran</span>
+          </div>
+          <div id="trend" class="chart"></div>
+          <details>
+            <summary>Lihat sebagai tabel</summary>
+            <div id="trend-table" class="table-scroll"></div>
+          </details>
+        </section>
+
+        <div class="columns">
+          <section class="card">
+            <h2>Status pesanan</h2>
+            <p class="muted">Pesanan yang masuk pada periode ini</p>
+            <div id="statuses"></div>
+          </section>
+          <section class="card">
+            <h2>Layanan terlaris</h2>
+            <p class="muted">Nilai sebelum diskon</p>
+            <div id="services"></div>
+          </section>
+          <section class="card">
+            <h2>Pengeluaran per kategori</h2>
+            <p class="muted">Total pada periode ini</p>
+            <div id="categories"></div>
+          </section>
+        </div>
+      </div>
+      <p class="muted footnote">Dashboard ini hanya untuk melihat data. Semua pengelolaan dilakukan lewat bot Telegram.</p>
+    </main>
+  </div>
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

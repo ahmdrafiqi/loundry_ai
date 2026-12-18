@@ -1,5 +1,29 @@
 # Laundry Management System
 
+Sistem laundry yang dikelola sepenuhnya lewat chat bot Telegram dengan model AI
+lokal di Ollama. Dashboard web hanya menampilkan ringkasan bisnis untuk Admin.
+
+| Bagian | Peran |
+|---|---|
+| Bot Telegram | Semua pengelolaan: pelanggan, layanan, pesanan, pembayaran, pengeluaran, promo, nota, laporan |
+| AI service + Ollama | Mengubah kalimat menjadi intent dan data; tidak terhubung ke database |
+| Backend + MySQL | Aturan bisnis dan penyimpanan data |
+| Dashboard web (`/dashboard/`) | Hanya melihat ringkasan; tidak ada fitur mengubah data |
+
+### Mulai cepat
+
+Setelah `.env` terisi, skema MySQL terpasang, dan dependency terinstal:
+
+1. Buat Admin pertama untuk dashboard (dari folder `backend`):
+   `python -m app.cli.bootstrap_admin`
+2. Izinkan akun Telegram memakai bot (dari folder `backend`):
+   `python -m app.cli.telegram_user add <telegram-id> "Nama Pengelola"`.
+   Belum tahu ID-nya? Kirim pesan apa saja ke bot; bot membalas dengan ID Anda.
+3. Jalankan empat proses: `ollama serve`, AI service, bot, dan API. Perintahnya
+   ada di bagian [Telegram AI Bot](#telegram-ai-bot) dan
+   [Menjalankan API](#menjalankan-api).
+4. Kirim `/bantuan` ke bot, dan buka `http://127.0.0.1:8000/` untuk dashboard.
+
 ## Backend
 
 Backend API menggunakan FastAPI, SQLAlchemy 2.x, PyMySQL, dan MySQL 8.
@@ -38,6 +62,8 @@ Server berjalan di `http://127.0.0.1:8000`. Endpoint pemeriksaan:
 - `GET /health/database` — menjalankan `SELECT 1` untuk memeriksa koneksi DB.
 - `POST /api/v1/auth/login` — login Admin dan memperoleh JWT.
 - `GET /api/v1/auth/me` — melihat data Admin terautentikasi.
+- `GET /api/v1/reports/dashboard` — ringkasan bisnis untuk dashboard; parameter
+  opsional `date_from` dan `date_to` (tanggal, inklusif; default bulan ini).
 - `GET /api/v1/customers` — daftar pelanggan dengan `page`, `page_size`, dan
   `search` (nama atau nomor telepon). Operasi Customer lainnya tersedia di
   `/api/v1/customers/{customer_id}`.
@@ -106,6 +132,13 @@ dibulatkan ke dua angka desimal dengan metode half-up.
 Status yang diterima `PATCH /api/v1/orders/{order_id}/status`:
 `Menunggu`, `Diproses`, `Siap Diambil`, `Selesai`, atau `Dibatalkan`.
 Body: `{"status": "Diproses"}`; response berisi pesanan beserta detailnya.
+
+Aturan perubahan status (pelanggaran menghasilkan `409`):
+
+- `Selesai` dan `Dibatalkan` adalah status akhir.
+- `Selesai` hanya boleh jika pesanan sudah lunas.
+- `Dibatalkan` hanya boleh jika tidak ada pembayaran `BERHASIL`; batalkan dulu
+  pembayarannya.
 
 ### Payment API
 
@@ -178,8 +211,8 @@ Contoh response `GET /api/v1/orders/{order_id}/payments`:
 Status yang dibatasi database: `BERHASIL`, `MENUNGGU`, `GAGAL`, dan
 `DIBATALKAN`. Total pembayaran dan sisa tagihan hanya menghitung `BERHASIL`.
 Status tujuan harus termasuk nilai tersebut dan perubahan yang membuat total
-pembayaran berhasil melampaui total pesanan ditolak. Database tidak menetapkan
-transition matrix status. Pesanan `Selesai` atau `Dibatalkan` tidak menerima
+pembayaran berhasil melampaui total pesanan ditolak. Pembayaran pada pesanan
+`Selesai` tidak dapat diubah. Pesanan `Selesai` atau `Dibatalkan` tidak menerima
 pembayaran baru. Data pembayaran tidak dihapus.
 
 Body PATCH status: `{"payment_status": "GAGAL"}`.
@@ -304,10 +337,11 @@ dihitung dengan pembulatan half-up dua desimal, `FIXED` dibatasi subtotal
 eligible, lalu `maximum_discount` menjadi batas atas. Ini hanya preview:
 order, total, pembayaran, dan redemption tidak berubah.
 
-Validasi tidak melakukan reservasi atau membuat redemption. Karena itu dua
-validasi bersamaan masih dapat sama-sama menyatakan promosi terbatas tersedia;
-batas penggunaan baru benar-benar dikonsumsi ketika proses redemption kelak
-diimplementasikan. Riwayat yang sudah ada tidak diubah oleh PATCH promosi.
+Promosi diterapkan lewat bot (intent `apply_promotion`). Dalam satu transaksi,
+backend mengunci promosi dan pesanan, mengulang validasi, memperbarui diskon dan
+total pesanan, lalu mencatat redemption. Kuota tetap terjaga saat ada permintaan
+bersamaan. Promosi ditolak untuk pesanan `Selesai`/`Dibatalkan` atau jika
+pembayaran yang sudah masuk melebihi total setelah diskon.
 
 ### Expense Management API
 
@@ -389,7 +423,7 @@ Contoh bentuk response expense:
 Contoh filter/pagination: `GET /api/v1/expenses?page=1&page_size=20&category_id=1&date_from=2026-12-01T00:00:00&date_to=2026-12-31T23:59:59&amount_min=10000&amount_max=100000`.
 Kategori yang masih dipakai tidak dapat dihapus. Expense dapat dihapus secara
 permanen karena skema aktual tidak memiliki relasi masuk atau kolom soft-delete
-yang menghalangi operasi tersebut. API ini belum menghitung profit atau laporan.
+yang menghalangi operasi tersebut.
 
 ### Receipt Management API
 
@@ -455,6 +489,9 @@ Contoh placeholder ada di `.env.example`. `pdf_path` dalam database hanya
 menyimpan nama file; unduhan hanya tersedia melalui endpoint terautentikasi.
 Jika PDF hilang atau path metadata tidak aman, endpoint download menolak akses
 dengan `404`. File baru dibersihkan jika penyimpanan metadata gagal.
+
+Lewat bot, nota yang sudah ada dapat dibuat ulang, misalnya setelah pelunasan:
+nomornya tetap dan file PDF diganti dengan data terbaru.
 
 ### Telegram AI Bot
 
@@ -525,32 +562,63 @@ disanitasi sebelum dikirim ke AI atau dicatat.
 Tabel aktual tidak memiliki `admin_id` pada `telegram_users`, sehingga allowlist
 aktif tersebut adalah batas otorisasi yang tersedia; tabel juga tidak memiliki
 kolom execution-status. Status seperti menunggu konfirmasi, batal, dan hasil
-operasi dicatat di `ai_response`. Akun Telegram harus sudah disediakan melalui
-proses administrasi tepercaya yang ada; bot tidak membuat atau mengaktifkan
-akun.
+operasi dicatat di `ai_response`. Akun dikelola dari folder `backend`:
+
+```powershell
+python -m app.cli.telegram_user add 123456789 "Nama Pengelola"
+python -m app.cli.telegram_user list
+python -m app.cli.telegram_user deactivate 123456789
+```
+
+Perintah cepat yang tidak memerlukan AI: `/bantuan`, `/layanan`, `/pesanan`,
+`/promo`, `/laporan`, dan `/batal`.
 
 Intent operasional yang didukung:
 
-- Customer: `create_customer`, `search_customer`, `get_customer`.
-- Service: `list_services`, `search_service`.
+- Customer: `create_customer`, `update_customer`, `delete_customer`,
+  `search_customer`, `get_customer`.
+- Service: `create_service`, `update_service` (termasuk aktif/nonaktif),
+  `list_services`, `search_service`.
 - Order: `create_order`, `search_order`, `get_order`, `update_order_status`.
-- Payment: `create_payment`, `get_payment_history`, `get_order_balance`.
-- Expense: `create_expense`, `get_expenses`.
-- Promotion: `list_promotions`, `validate_promotion`.
+- Payment: `create_payment`, `cancel_payment`, `get_payment_history`,
+  `get_order_balance`.
+- Expense: `create_expense`, `delete_expense`, `get_expenses`,
+  `create_expense_category`, `list_expense_categories`.
+- Promotion: `create_promotion`, `update_promotion`, `apply_promotion`,
+  `validate_promotion`, `list_promotions`.
 - Receipt: `generate_receipt`, `get_receipt` (PDF dikirim melalui Telegram).
-- Laporan: `get_income_summary`, `get_expense_summary`, dan
-  `get_profit_summary` dikenali tetapi menjawab belum didukung karena service
-  laporan backend belum tersedia.
+- Laporan: `get_income_summary`, `get_expense_summary`, `get_profit_summary`.
 
-`create_customer`, `create_order`, `update_order_status`, `create_payment`,
-`create_expense`, dan `generate_receipt` selalu membuat preview dan menunggu
-jawaban Ya/Tidak—nilai `requires_confirmation` dari AI tidak dapat menonaktifkan
+Pesanan dapat disebut dengan ID, kode, atau nama pelanggan. Jika pelanggan
+memiliki beberapa pesanan aktif, bot meminta ID-nya. Pemasukan dihitung dari
+pembayaran `BERHASIL` menurut tanggal bayar. Promosi yang dibuat lewat bot
+dicatat atas nama Admin aktif pertama karena skema mewajibkan `admin_id`.
+
+Nominal seperti `50rb` atau `1,5 juta` dan periode seperti "minggu lalu"
+dihitung oleh kode, bukan oleh model. ID yang tidak ada di pesan pengguna
+dibuang agar model tidak dapat mengarangnya.
+
+Semua intent yang mengubah data selalu membuat preview dan menunggu jawaban
+Ya/Tidak—nilai `requires_confirmation` dari AI tidak dapat menonaktifkan
 aturan ini. Konfirmasi dari Telegram user lain, tanpa pending action, atau
 setelah TTL tidak menjalankan operasi. Sebelum eksekusi, backend mengulang
 validasi melalui service terkait; bila preview berubah, bot meminta konfirmasi
 baru. Pembuatan order dan expense mencatat sumber melalui `telegram_user_id`
-sesuai constraint database. Validasi promosi hanya memberi preview dan tidak
-menerapkan diskon atau membuat redemption.
+sesuai constraint database.
+
+#### Mengukur kualitas model
+
+Dengan Ollama berjalan, uji model terhadap kalimat berlabel di
+`ai_service/evaluation/dataset.jsonl` (dari folder `ai_service`):
+
+```powershell
+python -m evaluation.run
+python -m evaluation.run --model <model-tag-lain>
+```
+
+Hasilnya berisi akurasi intent, ketepatan entitas, JSON tidak valid, waktu
+respons, dan daftar kalimat yang salah. Tambahkan kalimat nyata dari `chat_logs`
+agar pengukuran makin mewakili pemakaian.
 
 #### Automated tests
 

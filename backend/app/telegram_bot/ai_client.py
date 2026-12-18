@@ -25,6 +25,14 @@ class AIIntentClient:
                     json={"message": message},
                 )
                 response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {422, 502}:
+                raise AIIntentResponseError(
+                    "Local AI produced an unusable intent"
+                ) from exc
+            raise AIIntentServiceError(
+                "Local AI intent service request failed"
+            ) from exc
         except httpx.HTTPError as exc:
             raise AIIntentServiceError(
                 "Local AI intent service request failed"

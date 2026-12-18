@@ -2,8 +2,8 @@ import getpass
 import sys
 from collections.abc import Callable
 
+from argon2.exceptions import HashingError
 from pydantic import EmailStr, TypeAdapter, ValidationError
-from pwdlib.exceptions import HashGenerationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -122,7 +122,7 @@ def run_bootstrap(
     except BootstrapError as exc:
         print(f"Bootstrap refused: {exc}", file=stderr)
         return 1
-    except HashGenerationError:
+    except HashingError:
         print("Password hashing failed; no Admin was created.", file=stderr)
         return 1
     except SQLAlchemyError:

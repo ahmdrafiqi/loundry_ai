@@ -40,6 +40,14 @@ def get_service(db: Session, service_id: int) -> Service | None:
     return db.get(Service, service_id)
 
 
+def find_service_by_name(db: Session, service_name: str) -> Service | None:
+    return db.scalar(
+        select(Service).where(
+            func.lower(Service.service_name) == service_name.strip().lower()
+        )
+    )
+
+
 def create_service(db: Session, payload: ServiceCreate) -> Service:
     service = Service(**payload.model_dump())
     db.add(service)

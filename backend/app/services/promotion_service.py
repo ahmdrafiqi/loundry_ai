@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models import (
     Order,
-    OrderDetail,
+    Payment,
     PromoRedemption,
     Promotion,
     PromotionService,
@@ -86,6 +86,14 @@ def list_promotions(
 def get_promotion(db: Session, promotion_id: int) -> Promotion | None:
     return db.scalar(
         _promotion_query().where(Promotion.id == promotion_id)
+    )
+
+
+def find_promotion_by_code(db: Session, promo_code: str) -> Promotion | None:
+    return db.scalar(
+        _promotion_query().where(
+            func.lower(Promotion.promo_code) == promo_code.strip().lower()
+        )
     )
 
 
@@ -250,19 +258,34 @@ def delete_promotion(db: Session, promotion_id: int) -> bool | None:
 def validate_promotion(
     db: Session,
     payload: PromotionValidationRequest,
+    *,
+    lock_rows: bool = False,
 ) -> PromotionValidationResponse:
+    def locked(statement):
+        # Locking reads see the latest committed rows, so concurrent
+        # redemptions cannot both pass the usage-limit check.
+        if not lock_rows:
+            return statement
+        return statement.with_for_update().execution_options(
+            populate_existing=True
+        )
+
     promotion = db.scalar(
-        select(Promotion)
-        .where(Promotion.id == payload.promotion_id)
-        .options(selectinload(Promotion.promotion_services))
+        locked(
+            select(Promotion)
+            .where(Promotion.id == payload.promotion_id)
+            .options(selectinload(Promotion.promotion_services))
+        )
     )
     if promotion is None:
         raise ResourceNotFound("Promotion not found")
 
     order = db.scalar(
-        select(Order)
-        .where(Order.id == payload.order_id)
-        .options(selectinload(Order.details))
+        locked(
+            select(Order)
+            .where(Order.id == payload.order_id)
+            .options(selectinload(Order.details))
+        )
     )
     if order is None:
         raise ResourceNotFound("Order not found")
@@ -284,19 +307,25 @@ def validate_promotion(
         return invalid("Order subtotal does not meet the minimum transaction")
 
     existing_redemption = db.scalar(
-        select(PromoRedemption.id)
-        .where(PromoRedemption.order_id == order.id)
-        .limit(1)
+        locked(
+            select(PromoRedemption.id).where(
+                PromoRedemption.order_id == order.id
+            )
+        )
     )
     if existing_redemption is not None:
         return invalid("Order already has a promotion redemption")
 
     if promotion.usage_limit is not None:
-        redemption_count = db.scalar(
-            select(func.count(PromoRedemption.id)).where(
-                PromoRedemption.promotion_id == promotion.id
-            )
-        ) or 0
+        redemption_count = len(
+            db.scalars(
+                locked(
+                    select(PromoRedemption.id).where(
+                        PromoRedemption.promotion_id == promotion.id
+                    )
+                )
+            ).all()
+        )
         if redemption_count >= promotion.usage_limit:
             return invalid("Promotion usage limit has been reached")
 
@@ -341,6 +370,63 @@ def validate_promotion(
             discount_amount=discount_amount,
         ),
     )
+
+
+def apply_promotion(
+    db: Session,
+    payload: PromotionValidationRequest,
+) -> Order:
+    """Redeem a promotion and store its discount on the order atomically."""
+    try:
+        result = validate_promotion(db, payload, lock_rows=True)
+        if not result.valid or result.discount_preview is None:
+            raise ResourceConflict(result.reason or "Promotion is not valid")
+
+        order = db.get(Order, payload.order_id)
+        if order is None:
+            raise ResourceNotFound("Order not found")
+        if order.status in {"Selesai", "Dibatalkan"}:
+            raise ResourceConflict(
+                "Promotions cannot be applied to completed or cancelled orders"
+            )
+        discount_amount = result.discount_preview.discount_amount
+        new_total = order.subtotal - discount_amount
+        total_paid = sum(
+            db.scalars(
+                select(Payment.amount)
+                .where(
+                    Payment.order_id == order.id,
+                    Payment.payment_status == "BERHASIL",
+                )
+                .with_for_update()
+            ).all(),
+            Decimal("0.00"),
+        )
+        if total_paid > new_total:
+            raise ResourceConflict(
+                "Successful payments already exceed the discounted total"
+            )
+
+        order.discount_amount = discount_amount
+        order.total_amount = new_total
+        db.add(
+            PromoRedemption(
+                promotion_id=payload.promotion_id,
+                order_id=order.id,
+                discount_amount=discount_amount,
+            )
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ResourceConflict(
+            "Order already has a promotion redemption"
+        ) from exc
+    except (ResourceConflict, ResourceNotFound):
+        db.rollback()
+        raise
+    db.refresh(order)
+    return order
 
 
 def list_promotion_redemptions(

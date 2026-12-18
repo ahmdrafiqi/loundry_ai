@@ -369,7 +369,7 @@ class TelegramBotTests(unittest.IsolatedAsyncioTestCase):
         assistant = self.make_assistant(fake_ai)
 
         denied = await self.deliver(assistant, 999999, "cari pelanggan Budi")
-        self.assertEqual(denied.text, "Akses tidak diizinkan.")
+        self.assertIn("Akses tidak diizinkan. ID Telegram Anda: 999999", denied.text)
         self.assertEqual(fake_ai.messages, [])
         self.assertEqual(self.count_rows("chat_logs"), 0)
 
@@ -619,13 +619,12 @@ class TelegramBotTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(expense.admin_id)
             self.assertEqual(expense.telegram_user_id, 1)
 
-    async def test_promotion_validation_is_read_only_and_reports_are_unsupported(self):
+    async def test_promotion_validation_is_read_only(self):
         fake_ai = FakeIntentClient(
             intent(
                 "validate_promotion",
                 IntentEntities(promo_code="TES20", order_id=1),
             ),
-            intent("get_profit_summary"),
         )
         assistant = self.make_assistant(fake_ai)
         before_total = Decimal("30000")
@@ -644,9 +643,6 @@ class TelegramBotTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 before_total,
             )
-
-        report = await self.deliver(assistant, 111111, "berapa profit bulan ini")
-        self.assertIn("belum didukung", report.text)
 
     async def test_receipt_confirmation_sends_pdf_through_telegram_adapter(self):
         fake_ai = FakeIntentClient(

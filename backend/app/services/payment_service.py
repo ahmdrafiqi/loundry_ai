@@ -132,7 +132,10 @@ def create_payment(
     payload: PaymentRecordCreate,
 ) -> Payment:
     order = db.scalar(
-        select(Order).where(Order.id == order_id).with_for_update()
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if order is None:
         raise ResourceNotFound("Order not found")
@@ -188,6 +191,7 @@ def update_payment_status(
         select(Order)
         .where(Order.id == payment_reference.order_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if order is None:
         raise ResourceNotFound("Order not found")
@@ -201,6 +205,15 @@ def update_payment_status(
         return None
     if payment.payment_status == new_status:
         return get_payment(db, payment_id)
+
+    if order.status == "Selesai":
+        raise ResourceConflict(
+            "Pembayaran pesanan yang sudah selesai tidak dapat diubah."
+        )
+    if order.status == "Dibatalkan" and new_status == _SUCCESS_STATUS:
+        raise ResourceConflict(
+            "Pesanan yang dibatalkan tidak dapat menerima pembayaran."
+        )
 
     _, projected_balance = calculate_payment_balance(
         order.total_amount,
